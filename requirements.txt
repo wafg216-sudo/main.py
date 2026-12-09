@@ -1,5 +1,6 @@
 telebot
 requests
-playwright 
+httpx
 asyncio
-base64
+fake_useragent
+Faker
