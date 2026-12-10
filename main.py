@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  main.py — GiveWP + Square Checker (final)
+#  main.py — GiveWP + Square Checker (final, force One Time)
 # ============================================================
 
 import asyncio
@@ -100,17 +100,6 @@ class GiveWPSquareChecker:
                                     self._log(f"[NONCE] {captured['nonce'][:40]}...")
                         except Exception:
                             pass
-                    if "givewp-route=donate" in req.url:
-                        try:
-                            post = req.post_data
-                            if post:
-                                m = re.search(r'name="gatewayData\[square-card-nonce\]"\r\n\r\n([^\r\n]+)', post)
-                                if m:
-                                    self._log(f"[POST] nonce: {m.group(1)[:40]}...")
-                                else:
-                                    self._log(f"[POST] nonce: NOT FOUND")
-                        except Exception:
-                            pass
 
                 async def on_response(resp):
                     try:
@@ -121,8 +110,63 @@ class GiveWPSquareChecker:
                     except Exception:
                         pass
 
+                # ---- intercept donate POST to force One Time ----
+                async def intercept_donate(route):
+                    request = route.request
+                    if "givewp-route=donate" in request.url and request.method == "POST":
+                        post_data = request.post_data or ""
+                        
+                        # اطبع القيم الأصلية
+                        for field in ['donationType', 'subscriptionPeriod']:
+                            m = re.search(rf'name="{field}"\r\n\r\n([^\r\n]+)', post_data)
+                            if m:
+                                self._log(f"[INTERCEPT] original {field} = {m.group(1)}")
+                        
+                        # عدل donationType → single
+                        modified = re.sub(
+                            r'(name="donationType"\r\n\r\n)[^\r\n]+',
+                            r'\1single',
+                            post_data
+                        )
+                        
+                        # عدل subscriptionPeriod → one-time
+                        modified = re.sub(
+                            r'(name="subscriptionPeriod"\r\n\r\n)[^\r\n]+',
+                            r'\1one-time',
+                            modified
+                        )
+                        
+                        # عدل subscriptionFrequency → 1
+                        modified = re.sub(
+                            r'(name="subscriptionFrequency"\r\n\r\n)[^\r\n]+',
+                            r'\g<1>1',
+                            modified
+                        )
+                        
+                        # عدل subscriptionInstallments → 0
+                        modified = re.sub(
+                            r'(name="subscriptionInstallments"\r\n\r\n)[^\r\n]+',
+                            r'\g<1>0',
+                            modified
+                        )
+                        
+                        # اطبع القيم بعد التعديل
+                        for field in ['donationType', 'subscriptionPeriod']:
+                            m = re.search(rf'name="{field}"\r\n\r\n([^\r\n]+)', modified)
+                            if m:
+                                self._log(f"[INTERCEPT] modified {field} = {m.group(1)}")
+                        
+                        if modified != post_data:
+                            self._log("[INTERCEPT] POST modified → single/one-time")
+                            await route.continue_(post_data=modified)
+                        else:
+                            await route.continue_()
+                    else:
+                        await route.continue_()
+
                 page.on("request", on_request)
                 page.on("response", on_response)
+                await page.route("**/givewp-route=donate*", intercept_donate)
 
                 self._log(f"navigating → {self.target_url}")
                 await page.goto(self.target_url,
@@ -130,7 +174,7 @@ class GiveWPSquareChecker:
                                 timeout=self.timeout * 1000)
                 await page.wait_for_timeout(5000)
 
-                # ---- find visible GiveWP iframe (form-id=1720) ----
+                # ---- find GiveWP iframe ----
                 give_frame = None
                 for _ in range(30):
                     for f in page.frames:
@@ -159,27 +203,8 @@ class GiveWPSquareChecker:
                 # ============================================
                 self._log("=== STEP 0: amount ===")
 
-                try:
-                    step0_visible = await give_frame.evaluate("""
-                        () => {
-                            const steps = document.querySelectorAll('.givewp-donation-form__step');
-                            for (const step of steps) {
-                                if (step.className.includes('--start') && step.className.includes('--visible')) {
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                    """)
-                    self._log(f"step 0 visible: {step0_visible}")
-                except Exception as e:
-                    self._log(f"step0 check error: {e}")
-
                 amount_filled = False
-                for sel in [
-                    'input#amount-custom',
-                    'input[placeholder*="amount" i]',
-                ]:
+                for sel in ['input#amount-custom', 'input[placeholder*="amount" i]']:
                     try:
                         loc = give_frame.locator(sel).first
                         if await loc.count() > 0:
@@ -200,7 +225,6 @@ class GiveWPSquareChecker:
                 await give_frame.wait_for_timeout(1500)
 
                 self._log("clicking Donate now → step 1")
-                clicked = False
                 for sel in [
                     'button[type="submit"]:has-text("Donate now")',
                     'button:has-text("Donate now")',
@@ -209,19 +233,14 @@ class GiveWPSquareChecker:
                     try:
                         btn = give_frame.locator(sel).first
                         if await btn.count() > 0:
-                            is_enabled = await btn.is_enabled()
-                            self._log(f"button enabled: {is_enabled}")
-                            if is_enabled:
+                            if await btn.is_enabled():
                                 await btn.click(timeout=10000)
-                                clicked = True
-                                self._log(f"clicked")
+                                self._log("clicked")
                                 break
-                    except Exception as e:
-                        self._log(f"click error: {e}")
+                    except Exception:
                         continue
 
-                self._log("waiting for step 1...")
-                step1_loaded = False
+                # wait step 1
                 for i in range(20):
                     await give_frame.wait_for_timeout(1000)
                     try:
@@ -230,25 +249,20 @@ class GiveWPSquareChecker:
                                 const steps = document.querySelectorAll('.givewp-donation-form__step');
                                 for (const step of steps) {
                                     if (step.className.includes('--visible') && !step.className.includes('--start')) {
-                                        const firstNameInput = step.querySelector('input[name="firstName"]');
-                                        if (firstNameInput) return true;
+                                        if (step.querySelector('input[name="firstName"]')) return true;
                                     }
                                 }
                                 return false;
                             }
                         """)
                         if visible:
-                            step1_loaded = True
                             self._log("step 1 loaded")
                             break
                     except Exception:
                         pass
 
-                if not step1_loaded:
-                    self._log("WARNING: step 1 did not load")
-
                 # ============================================
-                # STEP 1: personal info + Continue
+                # STEP 1: personal info
                 # ============================================
                 self._log("=== STEP 1: personal info ===")
 
@@ -278,15 +292,13 @@ class GiveWPSquareChecker:
                     try:
                         btn = give_frame.locator(sel).first
                         if await btn.count() > 0:
-                            is_enabled = await btn.is_enabled()
-                            if is_enabled:
+                            if await btn.is_enabled():
                                 await btn.click(timeout=10000)
                                 self._log("clicked")
                                 break
                     except Exception:
                         continue
 
-                self._log("waiting for step 2...")
                 for i in range(20):
                     await give_frame.wait_for_timeout(1000)
                     try:
@@ -295,8 +307,7 @@ class GiveWPSquareChecker:
                                 const steps = document.querySelectorAll('.givewp-donation-form__step');
                                 for (const step of steps) {
                                     if (step.className.includes('--visible')) {
-                                        const addressInput = step.querySelector('input[name="address1"]');
-                                        if (addressInput) return true;
+                                        if (step.querySelector('input[name="address1"]')) return true;
                                     }
                                 }
                                 return false;
@@ -386,8 +397,8 @@ class GiveWPSquareChecker:
                             if await loc.count() > 0:
                                 await loc.click()
                                 await card_frame.wait_for_timeout(200)
-                                await loc.type(value, delay=50)
-                                await card_frame.wait_for_timeout(200)
+                                await loc.type(value, delay=100)
+                                await card_frame.wait_for_timeout(300)
                                 await loc.blur()
                                 await card_frame.wait_for_timeout(500)
                                 self._log(f"{label} filled")
@@ -435,26 +446,8 @@ class GiveWPSquareChecker:
                         pass
 
                 if not nonce_found:
-                    # جرب تشوف لو فيه error ظاهر في الـ card iframe
-                    try:
-                        card_error = await card_frame.evaluate("""
-                            () => {
-                                const errors = document.querySelectorAll('[class*="error" i], [class*="invalid" i]');
-                                const msgs = [];
-                                errors.forEach(e => {
-                                    const t = (e.innerText || '').trim();
-                                    if (t) msgs.push(t);
-                                });
-                                return msgs;
-                            }
-                        """)
-                        if card_error:
-                            self._log(f"card errors: {card_error}")
-                    except Exception:
-                        pass
-
                     return {"ok": False, "status": "ERROR",
-                            "message": "nonce not generated - card rejected by Square SDK (check card details)",
+                            "message": "nonce not generated - card rejected by Square SDK",
                             "error_code": "NONCE_FAILED",
                             "nonce": None}
 
@@ -474,8 +467,7 @@ class GiveWPSquareChecker:
                     try:
                         btn = give_frame.locator(sel).first
                         if await btn.count() > 0:
-                            is_enabled = await btn.is_enabled()
-                            if is_enabled:
+                            if await btn.is_enabled():
                                 await btn.click(timeout=10000)
                                 submitted = True
                                 self._log("submitted")
