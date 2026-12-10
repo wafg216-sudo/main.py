@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  main_givewp.py — GiveWP + Square Checker (final)
+#  main_givewp.py — GiveWP + Square Checker (final + frequency fix)
 # ============================================================
 
 import asyncio
@@ -88,6 +88,7 @@ class GiveWPSquareChecker:
                 page = await ctx.new_page()
                 captured = {"nonce": None}
                 response_data = {"checkout_response": None, "errors": []}
+                request_data = {"post_fields": {}}
 
                 async def on_request(req):
                     if "pci-connect.squareup.com" in req.url and "card-nonce" in req.url:
@@ -99,6 +100,21 @@ class GiveWPSquareChecker:
                                     captured["nonce"] = m.group(1)
                         except Exception:
                             pass
+                    # debug: اطبع الحقول المهمة من POST donate
+                    if "givewp-route=donate" in req.url:
+                        self._log(f"[REQ] POST {req.url[:100]}")
+                        try:
+                            post = req.post_data
+                            if post:
+                                for field in ['donationType', 'subscriptionPeriod',
+                                              'subscriptionFrequency', 'subscriptionInstallments',
+                                              'gatewayId', 'amount', 'formId']:
+                                    m = re.search(rf'name="{field}"\r\n\r\n([^\r\n]+)', post)
+                                    if m:
+                                        request_data["post_fields"][field] = m.group(1)
+                                        self._log(f"[REQ] {field} = {m.group(1)}")
+                        except Exception as e:
+                            self._log(f"[REQ] parse error: {e}")
 
                 async def on_response(resp):
                     try:
@@ -137,6 +153,62 @@ class GiveWPSquareChecker:
                             "message": "GiveWP iframe not found"}
 
                 self._log(f"GiveWP iframe: {give_frame.url[:80]}")
+
+                # ============================================
+                # PRE-STEP: ensure One Time frequency
+                # ============================================
+                self._log("=== PRE-STEP: ensure One Time ===")
+
+                # click "One Time" in UI
+                for sel in [
+                    'label:has-text("One Time")',
+                    'button:has-text("One Time")',
+                    '[data-value="one-time"]',
+                    'li:has-text("One Time")',
+                ]:
+                    try:
+                        loc = give_frame.locator(sel).first
+                        if await loc.count():
+                            await loc.click(timeout=5000)
+                            self._log(f"One Time clicked via {sel}")
+                            break
+                    except Exception:
+                        continue
+
+                await give_frame.wait_for_timeout(1000)
+
+                # force subscriptionPeriod_0 checked via JS
+                try:
+                    await give_frame.evaluate("""
+                        () => {
+                            const el = document.getElementById('subscriptionPeriod_0');
+                            if (el && !el.checked) {
+                                el.checked = true;
+                                el.dispatchEvent(new Event('change', {bubbles: true}));
+                                el.dispatchEvent(new Event('click', {bubbles: true}));
+                            }
+                        }
+                    """)
+                    self._log("subscriptionPeriod_0 checked via JS")
+                except Exception as e:
+                    self._log(f"subscriptionPeriod error: {e}")
+
+                # force donationType = single
+                try:
+                    await give_frame.evaluate("""
+                        () => {
+                            const el = document.querySelector('input[name="donationType"]');
+                            if (el) {
+                                el.value = 'single';
+                                el.dispatchEvent(new Event('change', {bubbles: true}));
+                            }
+                        }
+                    """)
+                    self._log("donationType set to single")
+                except Exception as e:
+                    self._log(f"donationType error: {e}")
+
+                await give_frame.wait_for_timeout(1000)
 
                 # ============================================
                 # STEP 0: amount + Donate now
@@ -261,11 +333,10 @@ class GiveWPSquareChecker:
 
                 await give_frame.wait_for_timeout(500)
 
-                # ---- state (محاولات متعددة) ----
+                # state (multiple attempts)
                 self._log("setting state...")
                 state_set = False
 
-                # 1) select[name="state"]
                 try:
                     await give_frame.select_option('select[name="state"]', state, timeout=3000)
                     state_set = True
@@ -273,7 +344,6 @@ class GiveWPSquareChecker:
                 except Exception:
                     pass
 
-                # 2) select[id*="state" i]
                 if not state_set:
                     try:
                         loc = give_frame.locator('select[id*="state" i]').first
@@ -284,7 +354,6 @@ class GiveWPSquareChecker:
                     except Exception:
                         pass
 
-                # 3) أي select مش country
                 if not state_set:
                     try:
                         state_selects = give_frame.locator('select')
@@ -295,7 +364,6 @@ class GiveWPSquareChecker:
                             sid = await sel_loc.get_attribute("id")
                             if nm == "country":
                                 continue
-                            # جرب value
                             try:
                                 await sel_loc.select_option(state, timeout=2000)
                                 state_set = True
@@ -312,12 +380,9 @@ class GiveWPSquareChecker:
                     except Exception as e:
                         self._log(f"state try error: {e}")
 
-                if not state_set:
-                    self._log("WARNING: state not set")
-
                 await give_frame.wait_for_timeout(1000)
 
-                # ---- debug: select values ----
+                # debug: select values
                 try:
                     select_values = await give_frame.evaluate("""
                         () => {
@@ -336,7 +401,7 @@ class GiveWPSquareChecker:
                 except Exception as e:
                     self._log(f"debug error: {e}")
 
-                # ---- gateway = square ----
+                # gateway = square
                 self._log("selecting credit card gateway")
                 gateway_selected = False
                 for sel in [
@@ -466,6 +531,10 @@ class GiveWPSquareChecker:
                     if captured["nonce"] and i > 20:
                         break
 
+                # log post fields
+                if request_data["post_fields"]:
+                    self._log(f"[REQ] POST fields: {request_data['post_fields']}")
+
                 # ============================================
                 # classify
                 # ============================================
@@ -484,6 +553,7 @@ class GiveWPSquareChecker:
                                 "message": "CHARGE 1.00$",
                                 "error_code": None,
                                 "nonce": captured["nonce"],
+                                "post_fields": request_data["post_fields"],
                             }
 
                         if err_inner:
@@ -499,6 +569,7 @@ class GiveWPSquareChecker:
                                         "error_code": inner_code,
                                         "detail": msg,
                                         "nonce": captured["nonce"],
+                                        "post_fields": request_data["post_fields"],
                                     }
 
                                 return {
@@ -507,19 +578,22 @@ class GiveWPSquareChecker:
                                     "error_code": inner_code,
                                     "detail": msg,
                                     "nonce": captured["nonce"],
+                                    "post_fields": request_data["post_fields"],
                                 }
 
                         return {
                             "ok": False, "status": "DECLINED",
                             "message": str(data)[:200],
                             "nonce": captured["nonce"],
+                            "post_fields": request_data["post_fields"],
                         }
                     except Exception as e:
                         self._log(f"parse error: {e}")
 
                 return {"ok": False, "status": "DECLINED",
                         "message": "no response captured",
-                        "nonce": captured["nonce"]}
+                        "nonce": captured["nonce"],
+                        "post_fields": request_data["post_fields"]}
 
             finally:
                 await browser.close()
@@ -583,6 +657,8 @@ def main():
         print(f"Detail:   {result.get('detail')}")
     print(f"Nonce:    {result.get('nonce') or '—'}")
     print(f"Time:     {result.get('elapsed')}s")
+    if result.get('post_fields'):
+        print(f"POST fields: {result.get('post_fields')}")
 
 
 if __name__ == "__main__":
