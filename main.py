@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  main_givewp.py — GiveWP + Square Checker (3-step final)
+#  main_givewp.py — GiveWP + Square Checker (final)
 # ============================================================
 
 import asyncio
@@ -139,11 +139,10 @@ class GiveWPSquareChecker:
                 self._log(f"GiveWP iframe: {give_frame.url[:80]}")
 
                 # ============================================
-                # STEP 0: amount + frequency + Donate now
+                # STEP 0: amount + Donate now
                 # ============================================
                 self._log("=== STEP 0: amount ===")
 
-                # amount
                 amount_filled = False
                 for sel in [
                     'input#amount-custom',
@@ -161,26 +160,8 @@ class GiveWPSquareChecker:
                     except Exception:
                         continue
 
-                if not amount_filled:
-                    # جرب تدوس على Custom
-                    for sel in ['button:has-text("Custom")', 'label:has-text("Custom")']:
-                        try:
-                            btn = give_frame.locator(sel).first
-                            if await btn.count():
-                                await btn.click()
-                                await give_frame.wait_for_timeout(800)
-                                loc = give_frame.locator('input#amount-custom').first
-                                if await loc.count():
-                                    await loc.fill(amount)
-                                    amount_filled = True
-                                    self._log("amount filled via Custom click")
-                                    break
-                        except Exception:
-                            continue
-
                 await give_frame.wait_for_timeout(1000)
 
-                # click "Donate now" → step 1
                 self._log("clicking Donate now (step 0 → step 1)")
                 for sel in [
                     'button[type="submit"]:has-text("Donate now")',
@@ -196,7 +177,6 @@ class GiveWPSquareChecker:
                     except Exception:
                         continue
 
-                # استنى Step 1 (firstName visible)
                 try:
                     await give_frame.wait_for_selector('input[name="firstName"]',
                                                         state="visible",
@@ -207,7 +187,7 @@ class GiveWPSquareChecker:
                 await give_frame.wait_for_timeout(2000)
 
                 # ============================================
-                # STEP 1: first name + last name + email → Continue
+                # STEP 1: personal info + Continue
                 # ============================================
                 self._log("=== STEP 1: personal info ===")
 
@@ -226,7 +206,6 @@ class GiveWPSquareChecker:
 
                 await give_frame.wait_for_timeout(1500)
 
-                # click "Continue" → step 2
                 self._log("clicking Continue (step 1 → step 2)")
                 for sel in [
                     'button[type="submit"]:has-text("Continue")',
@@ -242,20 +221,19 @@ class GiveWPSquareChecker:
                     except Exception:
                         continue
 
-                # استنى Step 2 (address visible)
                 try:
                     await give_frame.wait_for_selector('input[name="address1"]',
                                                         state="visible",
                                                         timeout=15000)
-                    self._log("step 2 loaded (address visible)")
+                    self._log("step 2 loaded")
                 except Exception:
-                    self._log("step 2 did not load - continuing")
+                    self._log("step 2 did not load")
                 await give_frame.wait_for_timeout(2000)
 
                 # ============================================
-                # STEP 2: address + gateway + card
+                # STEP 2: address + state + gateway + card
                 # ============================================
-                self._log("=== STEP 2: address + card ===")
+                self._log("=== STEP 2: address ===")
 
                 # country
                 try:
@@ -264,7 +242,9 @@ class GiveWPSquareChecker:
                 except Exception:
                     self._log("country not found")
 
-                # address1
+                await give_frame.wait_for_timeout(500)
+
+                # address fields
                 for sel, val, label in [
                     ('input[name="address1"]', address1, "address1"),
                     ('input[name="address2"]', address2, "address2"),
@@ -279,26 +259,84 @@ class GiveWPSquareChecker:
                     except Exception as e:
                         self._log(f"{label} error: {e}")
 
-                # state (select بدون name)
+                await give_frame.wait_for_timeout(500)
+
+                # ---- state (محاولات متعددة) ----
+                self._log("setting state...")
+                state_set = False
+
+                # 1) select[name="state"]
                 try:
-                    state_selects = give_frame.locator('select')
-                    count = await state_selects.count()
-                    for i in range(count):
-                        sel_loc = state_selects.nth(i)
-                        name = await sel_loc.get_attribute("name")
-                        if not name:
+                    await give_frame.select_option('select[name="state"]', state, timeout=3000)
+                    state_set = True
+                    self._log("state set via select[name='state']")
+                except Exception:
+                    pass
+
+                # 2) select[id*="state" i]
+                if not state_set:
+                    try:
+                        loc = give_frame.locator('select[id*="state" i]').first
+                        if await loc.count():
+                            await loc.select_option(state, timeout=3000)
+                            state_set = True
+                            self._log("state set via select[id*='state']")
+                    except Exception:
+                        pass
+
+                # 3) أي select مش country
+                if not state_set:
+                    try:
+                        state_selects = give_frame.locator('select')
+                        count = await state_selects.count()
+                        for i in range(count):
+                            sel_loc = state_selects.nth(i)
+                            nm = await sel_loc.get_attribute("name")
+                            sid = await sel_loc.get_attribute("id")
+                            if nm == "country":
+                                continue
+                            # جرب value
                             try:
-                                await sel_loc.select_option(state, timeout=5000)
-                                self._log(f"state set to {state}")
+                                await sel_loc.select_option(state, timeout=2000)
+                                state_set = True
+                                self._log(f"state set via select #{i} (name={nm}, id={sid})")
+                                break
                             except Exception:
-                                pass
-                            break
+                                try:
+                                    await sel_loc.select_option(label=state, timeout=2000)
+                                    state_set = True
+                                    self._log(f"state set via label #{i}")
+                                    break
+                                except Exception:
+                                    pass
+                    except Exception as e:
+                        self._log(f"state try error: {e}")
+
+                if not state_set:
+                    self._log("WARNING: state not set")
+
+                await give_frame.wait_for_timeout(1000)
+
+                # ---- debug: select values ----
+                try:
+                    select_values = await give_frame.evaluate("""
+                        () => {
+                            const out = [];
+                            document.querySelectorAll('select').forEach(el => {
+                                out.push({
+                                    name: el.name, id: el.id,
+                                    value: el.value,
+                                    selectedText: el.options[el.selectedIndex]?.text || ''
+                                });
+                            });
+                            return out;
+                        }
+                    """)
+                    self._log(f"select values: {select_values}")
                 except Exception as e:
-                    self._log(f"state error: {e}")
+                    self._log(f"debug error: {e}")
 
-                await give_frame.wait_for_timeout(1500)
-
-                # gateway = credit card (radio أو label)
+                # ---- gateway = square ----
                 self._log("selecting credit card gateway")
                 gateway_selected = False
                 for sel in [
@@ -316,11 +354,9 @@ class GiveWPSquareChecker:
                         continue
 
                 if not gateway_selected:
-                    # جرب تدوس على label "Donate with Credit Card"
                     for sel in [
                         'label:has-text("Donate with Credit Card")',
                         'label:has-text("Credit Card")',
-                        'text="Donate with Credit Card"',
                     ]:
                         try:
                             loc = give_frame.locator(sel).first
@@ -331,9 +367,6 @@ class GiveWPSquareChecker:
                                 break
                         except Exception:
                             continue
-
-                if not gateway_selected:
-                    self._log("WARNING: gateway not selected explicitly")
 
                 await give_frame.wait_for_timeout(3000)
 
@@ -355,7 +388,6 @@ class GiveWPSquareChecker:
                     await give_frame.wait_for_timeout(500)
 
                 if not card_frame:
-                    # debug: اطبع كل child frames
                     child_info = [(f.name or '', f.url[:80]) for f in give_frame.child_frames]
                     self._log(f"child frames: {child_info}")
                     return {"ok": False, "status": "ERROR",
@@ -363,7 +395,6 @@ class GiveWPSquareChecker:
 
                 self._log(f"card iframe: {card_frame.name or card_frame.url[:60]}")
 
-                # fill card
                 async def try_fill(selectors, value, label):
                     for sel in selectors:
                         try:
