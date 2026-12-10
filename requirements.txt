@@ -1,6 +1,2 @@
-telebot
-requests
-httpx
+playwright 
 asyncio
-fake_useragent
-Faker
