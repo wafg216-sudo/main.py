@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  main_givewp.py — GiveWP + Square Checker (final, step-by-step)
+#  main_givewp.py — GiveWP + Square Checker (3-step final)
 # ============================================================
 
 import asyncio
@@ -139,9 +139,9 @@ class GiveWPSquareChecker:
                 self._log(f"GiveWP iframe: {give_frame.url[:80]}")
 
                 # ============================================
-                # STEP 1: amount + address
+                # STEP 0: amount + frequency + Donate now
                 # ============================================
-                self._log("=== STEP 1: amount + address ===")
+                self._log("=== STEP 0: amount ===")
 
                 # amount
                 amount_filled = False
@@ -162,6 +162,7 @@ class GiveWPSquareChecker:
                         continue
 
                 if not amount_filled:
+                    # جرب تدوس على Custom
                     for sel in ['button:has-text("Custom")', 'label:has-text("Custom")']:
                         try:
                             btn = give_frame.locator(sel).first
@@ -172,12 +173,96 @@ class GiveWPSquareChecker:
                                 if await loc.count():
                                     await loc.fill(amount)
                                     amount_filled = True
-                                    self._log("amount filled after custom click")
+                                    self._log("amount filled via Custom click")
                                     break
                         except Exception:
                             continue
 
                 await give_frame.wait_for_timeout(1000)
+
+                # click "Donate now" → step 1
+                self._log("clicking Donate now (step 0 → step 1)")
+                for sel in [
+                    'button[type="submit"]:has-text("Donate now")',
+                    'button:has-text("Donate now")',
+                    'button[type="submit"]',
+                ]:
+                    try:
+                        btn = give_frame.locator(sel).first
+                        if await btn.count():
+                            await btn.click(timeout=10000)
+                            self._log(f"clicked via {sel}")
+                            break
+                    except Exception:
+                        continue
+
+                # استنى Step 1 (firstName visible)
+                try:
+                    await give_frame.wait_for_selector('input[name="firstName"]',
+                                                        state="visible",
+                                                        timeout=15000)
+                    self._log("step 1 loaded")
+                except Exception:
+                    self._log("step 1 did not load")
+                await give_frame.wait_for_timeout(2000)
+
+                # ============================================
+                # STEP 1: first name + last name + email → Continue
+                # ============================================
+                self._log("=== STEP 1: personal info ===")
+
+                for sel, val, label in [
+                    ('input[name="firstName"]', first_name, "firstName"),
+                    ('input[name="lastName"]', last_name, "lastName"),
+                    ('input[name="email"]', email, "email"),
+                ]:
+                    try:
+                        loc = give_frame.locator(sel).first
+                        if await loc.count():
+                            await loc.fill(val)
+                            self._log(f"{label} filled")
+                    except Exception as e:
+                        self._log(f"{label} error: {e}")
+
+                await give_frame.wait_for_timeout(1500)
+
+                # click "Continue" → step 2
+                self._log("clicking Continue (step 1 → step 2)")
+                for sel in [
+                    'button[type="submit"]:has-text("Continue")',
+                    'button:has-text("Continue")',
+                    'button[type="submit"]',
+                ]:
+                    try:
+                        btn = give_frame.locator(sel).first
+                        if await btn.count():
+                            await btn.click(timeout=10000)
+                            self._log(f"clicked via {sel}")
+                            break
+                    except Exception:
+                        continue
+
+                # استنى Step 2 (address visible)
+                try:
+                    await give_frame.wait_for_selector('input[name="address1"]',
+                                                        state="visible",
+                                                        timeout=15000)
+                    self._log("step 2 loaded (address visible)")
+                except Exception:
+                    self._log("step 2 did not load - continuing")
+                await give_frame.wait_for_timeout(2000)
+
+                # ============================================
+                # STEP 2: address + gateway + card
+                # ============================================
+                self._log("=== STEP 2: address + card ===")
+
+                # country
+                try:
+                    await give_frame.select_option('select[name="country"]', "US", timeout=5000)
+                    self._log("country set to US")
+                except Exception:
+                    self._log("country not found")
 
                 # address1
                 for sel, val, label in [
@@ -191,19 +276,8 @@ class GiveWPSquareChecker:
                         if await loc.count():
                             await loc.fill(val)
                             self._log(f"{label} filled")
-                        else:
-                            self._log(f"{label} not found")
                     except Exception as e:
                         self._log(f"{label} error: {e}")
-
-                # country
-                try:
-                    await give_frame.select_option('select[name="country"]', "US", timeout=5000)
-                    self._log("country set to US")
-                except Exception:
-                    self._log("country not found")
-
-                await give_frame.wait_for_timeout(500)
 
                 # state (select بدون name)
                 try:
@@ -224,74 +298,49 @@ class GiveWPSquareChecker:
 
                 await give_frame.wait_for_timeout(1500)
 
-                # ============================================
-                # STEP 2: click "Donate now" → next step
-                # ============================================
-                self._log("=== STEP 2: click Donate now ===")
-                clicked = False
+                # gateway = credit card (radio أو label)
+                self._log("selecting credit card gateway")
+                gateway_selected = False
                 for sel in [
-                    'button[type="submit"]:has-text("Donate now")',
-                    'button[type="submit"]',
-                    'button:has-text("Donate now")',
+                    'input#square',
+                    'input[value="square"]',
+                    'input#credit-card',
+                    'input[value="credit-card"]',
                 ]:
                     try:
-                        btn = give_frame.locator(sel).first
-                        if await btn.count():
-                            await btn.click(timeout=10000)
-                            clicked = True
-                            self._log(f"clicked via {sel}")
-                            break
+                        await give_frame.check(sel, timeout=5000)
+                        gateway_selected = True
+                        self._log(f"gateway selected via {sel}")
+                        break
                     except Exception:
                         continue
 
-                # استنى الخطوة التانية
-                try:
-                    await give_frame.wait_for_selector('input[name="firstName"]',
-                                                        state="visible",
-                                                        timeout=15000)
-                    self._log("step 2 loaded")
-                except Exception:
-                    self._log("step 2 did not load - continuing anyway")
-                await give_frame.wait_for_timeout(2000)
+                if not gateway_selected:
+                    # جرب تدوس على label "Donate with Credit Card"
+                    for sel in [
+                        'label:has-text("Donate with Credit Card")',
+                        'label:has-text("Credit Card")',
+                        'text="Donate with Credit Card"',
+                    ]:
+                        try:
+                            loc = give_frame.locator(sel).first
+                            if await loc.count():
+                                await loc.click(timeout=5000)
+                                gateway_selected = True
+                                self._log(f"gateway clicked via {sel}")
+                                break
+                        except Exception:
+                            continue
 
-                # ============================================
-                # STEP 3: personal info + gateway
-                # ============================================
-                self._log("=== STEP 3: personal info + gateway ===")
-
-                for sel, val, label in [
-                    ('input[name="firstName"]', first_name, "firstName"),
-                    ('input[name="lastName"]', last_name, "lastName"),
-                    ('input[name="email"]', email, "email"),
-                ]:
-                    try:
-                        loc = give_frame.locator(sel).first
-                        if await loc.count():
-                            await loc.fill(val)
-                            self._log(f"{label} filled")
-                        else:
-                            self._log(f"{label} not found")
-                    except Exception as e:
-                        self._log(f"{label} error: {e}")
-
-                # gateway = square
-                try:
-                    await give_frame.check('input#square', timeout=5000)
-                    self._log("gateway square selected")
-                except Exception:
-                    self._log("gateway square not found - trying click on label")
-                    try:
-                        await give_frame.click('label[for="square"]', timeout=5000)
-                        self._log("gateway square clicked via label")
-                    except Exception:
-                        self._log("gateway square not found")
+                if not gateway_selected:
+                    self._log("WARNING: gateway not selected explicitly")
 
                 await give_frame.wait_for_timeout(3000)
 
                 # ============================================
-                # STEP 4: card iframe
+                # card iframe
                 # ============================================
-                self._log("=== STEP 4: card iframe ===")
+                self._log("=== finding card iframe ===")
 
                 card_frame = None
                 for _ in range(30):
@@ -306,11 +355,15 @@ class GiveWPSquareChecker:
                     await give_frame.wait_for_timeout(500)
 
                 if not card_frame:
+                    # debug: اطبع كل child frames
+                    child_info = [(f.name or '', f.url[:80]) for f in give_frame.child_frames]
+                    self._log(f"child frames: {child_info}")
                     return {"ok": False, "status": "ERROR",
                             "message": "Square card iframe not found"}
 
                 self._log(f"card iframe: {card_frame.name or card_frame.url[:60]}")
 
+                # fill card
                 async def try_fill(selectors, value, label):
                     for sel in selectors:
                         try:
@@ -348,9 +401,9 @@ class GiveWPSquareChecker:
                 await give_frame.wait_for_timeout(2000)
 
                 # ============================================
-                # STEP 5: final submit
+                # final submit
                 # ============================================
-                self._log("=== STEP 5: final submit ===")
+                self._log("=== FINAL SUBMIT ===")
 
                 submitted = False
                 for sel in [
@@ -373,7 +426,7 @@ class GiveWPSquareChecker:
                     return {"ok": False, "status": "ERROR",
                             "message": "submit button not found"}
 
-                # ---- wait for response ----
+                # wait for response
                 for i in range(60):
                     await page.wait_for_timeout(1000)
                     if response_data["checkout_response"]:
@@ -383,7 +436,7 @@ class GiveWPSquareChecker:
                         break
 
                 # ============================================
-                # CLASSIFY
+                # classify
                 # ============================================
                 if response_data["checkout_response"]:
                     try:
