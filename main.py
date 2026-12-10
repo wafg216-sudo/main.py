@@ -1800,7 +1800,7 @@ async def split_command(message):
 - - - - - - - - - - - - - - - -
 ⚡ 𝐁𝐲: @{username}
 - - - - - - - - - - - - - - - -
-🤖 checker v1""")
+🤖 checker v1"""
         await bot.edit_message_text(premium_emoji(text), message.chat.id, msg.message_id)
         for i in range(np):
             s = i * per
