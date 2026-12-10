@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # ============================================================
-#  main.py — Square Checker Tool
-#  Usage:
+#  main.py — Square Checker Tool (Railway-ready)
+#  Railway Variables المطلوبة:
+#    TARGET_URL = https://www.flatheadrivers.org/donate-online
+#    CARD       = 4272990000864939|07|31|980
+#  أو من arguments:
 #    python main.py <url> [card]
-#  Example:
-#    python main.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980
 # ============================================================
 
 import asyncio
@@ -21,6 +22,7 @@ except ImportError:
     HAS_PLAYWRIGHT = False
 
 TEST_CARD = "4272990000864939|07|31|980"
+DEFAULT_URL = "https://www.flatheadrivers.org/donate-online"
 
 
 class SquareChecker:
@@ -408,13 +410,12 @@ class SquareChecker:
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python main.py <url> [card]")
-        print("Example: python main.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980")
-        sys.exit(1)
-
-    url = sys.argv[1]
-    card = sys.argv[2] if len(sys.argv) > 2 else TEST_CARD
+    url = (sys.argv[1] if len(sys.argv) > 1 else "").strip() \
+          or os.environ.get("TARGET_URL", "").strip() \
+          or DEFAULT_URL
+    card = (sys.argv[2] if len(sys.argv) > 2 else "").strip() \
+           or os.environ.get("CARD", "").strip() \
+           or TEST_CARD
 
     if not url.startswith(("http://", "https://")):
         print(f"Invalid URL: {url}")
