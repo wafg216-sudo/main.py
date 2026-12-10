@@ -16,7 +16,7 @@ except ImportError:
     async_playwright = None
     HAS_PLAYWRIGHT = False
 
-TEST_CARD = "4272990000864939|07|31|980"
+TEST_CARD = "4607530011376949|04|2030|929"
 DEFAULT_URL = "https://www.andrewscenter.com/donate/"
 
 
