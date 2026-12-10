@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # ============================================================
-#  square_checker.py — أداة فحص Square مستقلة
-#  الاستخدام:
-#    python square_checker.py <url> <card>
-#  مثال:
-#    python square_checker.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980
+#  main.py — Square Checker Tool
+#  Usage:
+#    python main.py <url> [card]
+#  Example:
+#    python main.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980
 # ============================================================
 
 import asyncio
@@ -165,7 +165,6 @@ class SquareChecker:
                                 timeout=self.timeout * 1000)
                 await page.wait_for_timeout(4000)
 
-                # step 1: amount page
                 amount_input = page.locator('#buyer-controlled-price')
                 if await amount_input.count():
                     self._log("amount page detected")
@@ -194,7 +193,6 @@ class SquareChecker:
                                 "message": "payment page did not load"}
                     await page.wait_for_timeout(3000)
 
-                # step 2: payment page
                 try:
                     await page.fill('input[name="email"]', email, timeout=8000)
                     self._log("email filled")
@@ -409,13 +407,10 @@ class SquareChecker:
         return result
 
 
-# ============================================================
-#  main — أداة سطر أوامر
-# ============================================================
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python square_checker.py <url> [card]")
-        print("Example: python square_checker.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980")
+        print("Usage: python main.py <url> [card]")
+        print("Example: python main.py https://www.flatheadrivers.org/donate-online 4272990000864939|07|31|980")
         sys.exit(1)
 
     url = sys.argv[1]
